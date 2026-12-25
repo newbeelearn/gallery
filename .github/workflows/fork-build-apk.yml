@@ -95,6 +95,8 @@ jobs:
 
       - name: Try it on an emulator
         if: inputs.smoke_test
+        env:
+          OWN_KEY: ${{ secrets.KEYSTORE_BASE64 && 'yes' || '' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -110,8 +112,14 @@ jobs:
           timeout 400 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' ||
             { tail -30 emulator.log; exit 1; }
           sleep 10
+          # Device tests only install next to an app signed with the same key: the debug one.
+          tests=
+          if [[ $BUILD_TYPE == debug && -z $OWN_KEY ]]; then
+            (cd Android/src && ./gradlew :app:assembleForkDebugAndroidTest --console=plain | tail -40)
+            tests=$(find Android/src/app/build/outputs/apk/androidTest -name '*.apk' | head -n 1)
+          fi
           command -v convert > /dev/null || sudo apt-get install -qqy imagemagick > /dev/null
-          bash fork/smoke/smoke.sh "$(ls dist/*.apk | head -n 1)"
+          bash fork/smoke/smoke.sh "$(ls dist/*.apk | head -n 1)" $tests
 
       - name: Keep the test's screenshots
         if: always() && inputs.smoke_test
