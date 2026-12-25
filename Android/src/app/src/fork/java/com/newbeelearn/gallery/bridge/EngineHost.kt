@@ -466,6 +466,8 @@ constructor(
         promptTokens = (total - tokens).coerceAtLeast(0),
         completionTokens = tokens,
       )
+    } catch (e: CancellationException) {
+      throw e // Also an IllegalStateException, but the engine still has to be stopped below.
     } catch (e: IllegalStateException) {
       finished = true
       throw ApiException(500, e.message ?: "Generation failed.", "server_error")

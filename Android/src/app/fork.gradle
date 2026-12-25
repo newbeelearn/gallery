@@ -35,8 +35,9 @@ configurations.configureEach {
 }
 
 dependencies {
-  // Upstream's licenses theme needs AppCompat, which came with a library excluded above.
+  // Upstream uses these two, but they only came along with the libraries excluded above.
   implementation 'androidx.appcompat:appcompat:1.7.0'
+  implementation 'androidx.documentfile:documentfile:1.0.1'
 }
 
 // Fails the build if a removed library comes back, for example through an upstream merge.
