@@ -218,15 +218,22 @@ shot 12-back
 
 echo "== Other devices"
 adb shell am start -n $PKG/.ForkActivity > /dev/null; sleep 2
-tap Server; tap "Stop server"; tap "Allow other devices"; tap "Start server"
+tap Server
+# Restarting the app above stopped the server.
+tap "Allow other devices"; tap "Start server"
 waitfor "Running" 20 || bad "server restarted"
 tap "Show key"
 key=$(screen | grep -oE 'text="sk-[^"]+"' | cut -d'"' -f2)
 address=$(screen | grep -oE 'text="http://[0-9.]+:8080/v1"' | grep -v 127.0.0.1 | head -1 | cut -d'"' -f2)
 echo "Address for other devices: $address"
-status() { adb shell "curl -s -m 10 -o /dev/null -w '%{http_code}' $* $address/models"; }
+ip=${address#http://}; ip=${ip%%:*}
+# The emulator has no curl.
+status() { # extra header
+  printf 'GET /v1/models HTTP/1.1\r\nHost: %s:8080\r\n%sConnection: close\r\n\r\n' "$ip" "${1:-}" |
+    adb shell "nc -w 5 $ip 8080" | head -1 | cut -d' ' -f2
+}
 [ -n "$address" ] && [ "$(status)" = 401 ] && ok "other devices need the key" || bad "other devices need the key: $(status)"
-[ -n "$key" ] && [ "$(status "-H 'Authorization: Bearer $key'")" = 200 ] && ok "other devices with the key" || bad "other devices with the key"
+[ -n "$key" ] && [ "$(status "Authorization: Bearer $key"$'\r\n')" = 200 ] && ok "other devices with the key" || bad "other devices with the key"
 tap "Hide key"
 shot 13-other-devices
 
