@@ -216,6 +216,20 @@ tap OK
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 shot 12-back
 
+echo "== Other devices"
+adb shell am start -n $PKG/.ForkActivity > /dev/null; sleep 2
+tap Server; tap "Stop server"; tap "Allow other devices"; tap "Start server"
+waitfor "Running" 20 || bad "server restarted"
+tap "Show key"
+key=$(screen | grep -oE 'text="sk-[^"]+"' | cut -d'"' -f2)
+address=$(screen | grep -oE 'text="http://[0-9.]+:8080/v1"' | grep -v 127.0.0.1 | head -1 | cut -d'"' -f2)
+echo "Address for other devices: $address"
+status() { adb shell "curl -s -m 10 -o /dev/null -w '%{http_code}' $* $address/models"; }
+[ -n "$address" ] && [ "$(status)" = 401 ] && ok "other devices need the key" || bad "other devices need the key: $(status)"
+[ -n "$key" ] && [ "$(status "-H 'Authorization: Bearer $key'")" = 200 ] && ok "other devices with the key" || bad "other devices with the key"
+tap "Hide key"
+shot 13-other-devices
+
 echo "== Health"
 adb shell pidof $PKG > /dev/null && ok "still running" || bad "still running"
 adb logcat -d > "$OUT/logcat.txt"

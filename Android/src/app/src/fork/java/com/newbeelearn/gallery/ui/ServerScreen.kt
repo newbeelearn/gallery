@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -143,7 +145,14 @@ private fun Settings(server: ServerController, settings: ServerSettings, enabled
     if (!enabled) {
       Text("Stop the server to change these.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // The whole row switches, and screen readers read the text with the switch.
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier =
+        Modifier.toggleable(settings.network, enabled = enabled, role = Role.Switch) { on ->
+          server.update { it.copy(network = on) }
+        },
+    ) {
       Column(Modifier.weight(1f).padding(end = 16.dp)) {
         Text("Allow other devices")
         Text(
@@ -159,7 +168,7 @@ private fun Settings(server: ServerController, settings: ServerSettings, enabled
       Switch(
         checked = settings.network,
         enabled = enabled,
-        onCheckedChange = { on -> server.update { it.copy(network = on) } },
+        onCheckedChange = null,
       )
     }
     if (settings.network) {
