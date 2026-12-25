@@ -165,15 +165,21 @@ answers=$(screen | tr '>' '\n' | grep -o 'text="[^"]*"' | sed -n '/What is my lo
 grep -q 4719 <<< "$answers" && ok "the chat remembers" || bad "the chat remembers: $answers"
 # Off by default, needs no network, and its answer can be checked.
 tap More; tap Skills
-tap "Search skill.*"; adb shell input text calculate-hash; sleep 2
-hidekeys
 tap "Toggle calculate-hash" && ok "skill switched on" || bad "skill switched on"
 shot 7-skills
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ForkActivity > /dev/null; sleep 6
 tap Chat
 waitfor "What.s on your mind" 20 && ok "new chat after restart" || bad "new chat after restart"
 tap Tools
-say "Load%sthe%scalculate-hash%sskill,%sthen%srun%sits%sscript%sindex.html%swith%stext%scat%s/no_think"
+field() { screen | tr '>' '\n' | grep 'class="android.widget.EditText"' | grep -oE '( text| focused|bounds)="[^"]*"' | tr '\n' ' '; echo; }
+echo "Typing a long message piece by piece:"
+tap Message
+for piece in "Load%sthe%scalculate-hash%sskill.%s" "Then%scall%srun_js%swith%sskillName%s" "calculate-hash,%sscriptName%sindex.html" "%sand%sdata%s\\{\\\"text\\\":\\\"cat\\\"\\}.%s" "/no_think"; do
+  adb shell input text "$piece"; sleep 3; field
+done
+shot 7-long-message
+screen | grep -q "index.html and data .*cat.*no_think" && ok "long message" || bad "long message"
+tap Send
 reply 200 && ok "chat with tools" || bad "chat with tools"
 hidekeys
 shot 8-tools-reply
