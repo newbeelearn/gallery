@@ -1,0 +1,73 @@
+name: Build APK (manual)
+
+# Runs only when you press "Run workflow". Pick the branch or tag in that same dialog.
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build type
+        type: choice
+        options: [release, debug]
+        default: release
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BUILD_TYPE: ${{ inputs.build_type }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK platform
+        run: echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"
+
+      - name: Build
+        working-directory: Android/src
+        run: ./gradlew ":app:assemble${BUILD_TYPE^}"
+
+      # Without your own key, every run is signed with a new throwaway key, and Android refuses to
+      # install one build over another.
+      - name: Collect and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          find Android/src/app/build/outputs/apk -path "*/$BUILD_TYPE/*.apk" ! -path '*androidTest*' -exec cp {} dist/ \;
+          ls dist/*.apk > /dev/null
+          if [[ -z $KEYSTORE_BASE64 ]]; then
+            echo "::warning::No KEYSTORE_BASE64 secret. This APK has a throwaway signature and cannot update an installed build."
+          else
+            keystore=$RUNNER_TEMP/release.keystore
+            trap 'rm -f "$keystore"' EXIT
+            base64 -d <<< "$KEYSTORE_BASE64" > "$keystore"
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+            for apk in dist/*.apk; do
+              "$apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+                --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD "$apk"
+              "$apksigner" verify --print-certs "$apk"
+            done
+            rm -f dist/*.idsig
+          fi
+          (cd dist && sha256sum -- *.apk) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-${{ inputs.build_type }}-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
