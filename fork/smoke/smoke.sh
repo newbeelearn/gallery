@@ -13,6 +13,12 @@ bad() { echo "FAIL  $*"; failures=$((failures + 1)); }
 
 shot() {
   adb exec-out screencap -p > "$OUT/$1.png"
+  if command -v convert > /dev/null; then
+    # The middle of the screen, without the status bar and keyboard: one flat color means blank.
+    local colors
+    colors=$(convert "$OUT/$1.png" -gravity north -crop 100%x55%+0+150 +repage -resize 200x -format %k info:)
+    ((colors > 8)) || bad "$1 is a blank screen"
+  fi
   # Small copies in the log, for reading a run without downloading it.
   if command -v convert > /dev/null; then
     convert "$OUT/$1.png" -resize 360x -quality 55 "$OUT/$1.jpg"
@@ -69,11 +75,22 @@ adb push list.json /data/local/tmp/model_allowlist_test.json > /dev/null
 adb shell chmod 644 /data/local/tmp/model.litertlm /data/local/tmp/model_allowlist_test.json
 
 echo "== Start"
+adb root > /dev/null; sleep 3; adb wait-for-device
 adb install -r "$APK" || bad "install"
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings put global $scale 0
 done
 adb logcat -c
+# Counts every packet the app sends, except to the phone itself.
+uid=$(adb shell pm list packages -U $PKG | tr -d '\r' | sed -n "s/^package:$PKG uid://p")
+for table in iptables ip6tables; do
+  adb shell $table -I OUTPUT ! -o lo -m owner --uid-owner "$uid" -j RETURN
+done
+packets() {
+  for table in iptables ip6tables; do
+    adb shell $table -nvxL OUTPUT | awk -v uid="$uid" '$0 ~ "owner UID match "uid {print $1; exit}'
+  done | paste -sd+ | bc
+}
 adb shell am start -W -n $PKG/.ForkActivity || bad "launch"
 waitfor "Smoke-Test" 40 && ok "chat screen with the model" || bad "chat screen with the model"
 shot 1-chat
@@ -111,42 +128,55 @@ ask '{"temperature":0,"max_tokens":200,"response_format":{"type":"json_schema","
 jq -e '.choices[0].message.content | fromjson | .age == 34' "$OUT/json.json" > /dev/null && ok "JSON schema" || bad "JSON schema"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.com' $API/models)" = 403 ] && ok "web pages are kept out" || bad "web pages are kept out"
 
+say() { # text with %s for spaces
+  tap Message; adb shell input text "$1"; tap Send
+}
+# Waits for the reply to end: only then is there something to copy or try again.
+reply() {
+  for _ in $(seq 60); do screen | grep -q 'content-desc="Try again"' && return 0; sleep 3; done
+  return 1
+}
+
 echo "== Chat"
 tap Chat
-tap "Explain how a heat pump works"
-waitfor "Copy" 240 && ok "chat reply" || bad "chat reply"
+say "Say%shello%sto%sAsha.%s/no_think"
+reply && ok "chat reply" || bad "chat reply"
+adb shell input keyevent BACK; sleep 1
 shot 5-reply
 echo "While the chat has a conversation open:"
 ask '{"temperature":0,"max_tokens":30,"messages":[{"role":"user","content":"Say hi. /no_think"}]}' | tee "$OUT/both.json"
 jq -e '.choices[0].message.content' "$OUT/both.json" > /dev/null && ok "API next to chat" || bad "API next to chat"
-tap Message
-adb shell input text "Summarize%sthat%sin%sone%ssentence.%s/no_think"
-tap Send
-sleep 5
-for _ in $(seq 60); do screen | grep -q 'content-desc="Send"' && break; sleep 4; done
-sleep 2
+say "Who%sdid%sI%sask%syou%sto%sgreet?%s/no_think"
+reply
+adb shell input keyevent BACK; sleep 1
+[ "$(screen | grep -o 'Asha' | wc -l)" -ge 3 ] && ok "second turn" || bad "second turn"
 shot 6-second-turn
-screen | grep -q "Something went wrong\|could not\|Could not" && bad "second turn" || ok "second turn"
 tap "New chat"
 tap Tools
-shot 7-tools
-tap "Message"
-adb shell input text "What%sis%s2%2B2?%s/no_think"
-tap Send
-for _ in $(seq 60); do screen | grep -q 'content-desc="Try again"' && break; sleep 4; done
+say "Use%sthe%scalculate-hash%sskill%son%sthe%stext%scat.%s/no_think"
+reply && ok "chat with tools" || bad "chat with tools"
+adb shell input keyevent BACK; sleep 1
 shot 8-tools-reply
 tap Chats; shot 9-history
 adb shell input keyevent BACK; sleep 1
 
-echo "== Labs"
+echo "== Privacy"
+sent=$(packets)
+echo "The app sent $sent packets to the network so far."
+[ "$sent" = 0 ] && ok "no network traffic" || bad "no network traffic"
+
+echo "== Dark theme and Labs"
+adb shell cmd uimode night yes; sleep 3
+shot 9-dark
 tap More
 adb shell input swipe 500 1500 500 300; sleep 1
 adb shell input swipe 500 1500 500 300; sleep 1
 shot 10-labs
 tap "Prompt Lab" && sleep 8
 shot 11-prompt-lab
-adb shell dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity" | head -2
-adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1
+tap OK
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
+shot 12-back
 
 echo "== Health"
 adb shell pidof $PKG > /dev/null && ok "still running" || bad "still running"
@@ -158,7 +188,5 @@ else
   ok "no crashes"
 fi
 grep -E " (E|W) +(Fork|AGLlm|AGDefault)" "$OUT/logcat.txt" | head -30
-echo "Addresses the app looked up or connected to, as far as the log shows:"
-grep -oE "https?://[a-zA-Z0-9.-]+" "$OUT/logcat.txt" | sort | uniq -c | sort -rn | head
 echo "$failures failed"
 exit $((failures > 0))

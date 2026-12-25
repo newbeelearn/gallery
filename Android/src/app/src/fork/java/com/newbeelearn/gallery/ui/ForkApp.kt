@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -28,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -69,6 +69,9 @@ fun ForkApp(
   onOpenLab: (String?) -> Unit,
 ) {
   var browsingModels by remember { mutableStateOf(false) }
+
+  // First, so that everything else is drawn over it.
+  SkillWebView(chat)
 
   if (browsingModels) {
     // Upstream's full model manager: imports, Hugging Face search and speech models.
@@ -131,17 +134,19 @@ fun ForkApp(
   }
 
   MobileDataDownloadConfirmationHost(modelManagerViewModel = models)
-  SkillWebView(chat)
   ToolQuestions(chat, mcp)
 }
 
-/** The off-screen web view that runs the scripts of skills. It stays when the tab changes. */
+/**
+ * The web view that runs the scripts of skills, hidden behind the app. It stays when the tab
+ * changes. A web view that isn't clipped can paint over the whole window, so keep the clip.
+ */
 @Composable
 private fun SkillWebView(chat: ChatViewModel) {
   val runner = chat.skillRunner
-  Box(Modifier.size(0.dp)) {
+  Box(Modifier.size(300.dp).clipToBounds()) {
     GalleryWebView(
-      modifier = Modifier.offset(x = (-4000).dp).size(300.dp),
+      modifier = Modifier.fillMaxSize(),
       onWebViewCreated = { view: WebView -> runner.webView = view },
       customWebViewClient = runner.client,
     )
