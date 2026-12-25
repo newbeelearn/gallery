@@ -1,0 +1,79 @@
+name: Sync upstream (manual)
+
+# Runs only when you press "Run workflow". It merges an upstream release into a NEW branch and
+# stops there. It never changes your main branch: you review the branch and merge it yourself.
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: Upstream tag or branch (empty = newest release tag)
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # GitHub's built-in token may be refused when upstream's commits touch workflow files.
+          # If that happens, add a SYNC_TOKEN secret with Contents and Workflows write access.
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Merge into a review branch
+        env:
+          REF: ${{ inputs.upstream_ref }}
+          UPSTREAM: https://github.com/google-ai-edge/gallery.git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+
+          if [[ -z $REF ]]; then
+            REF=$(git ls-remote --tags --refs "$UPSTREAM" | sed 's#.*refs/tags/##' |
+              grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          fi
+          git check-ref-format --branch "$REF" > /dev/null
+          git fetch --no-tags "$UPSTREAM" "$REF"
+          target=$(git rev-parse 'FETCH_HEAD^{commit}')
+
+          if git merge-base --is-ancestor "$target" HEAD; then
+            say "Already up to date with upstream $REF."
+            exit 0
+          fi
+
+          branch="sync/$REF-${target:0:7}"
+          if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
+            say "Branch \`$branch\` already exists. Review it, or delete it and run this again."
+            exit 1
+          fi
+          git switch -c "$branch"
+          git merge --no-ff --no-commit "$target" || true
+          git rev-parse -q --verify MERGE_HEAD > /dev/null || { say "The merge could not start."; exit 1; }
+
+          # Keep only this fork's workflows, so upstream can never add one that runs by itself.
+          git rm -rfq --ignore-unmatch .github/workflows
+          git checkout HEAD -- .github/workflows
+
+          conflicts=$(git diff --name-only --diff-filter=U)
+          if [[ -n $conflicts ]]; then
+            say "Upstream $REF conflicts in these files. Nothing was pushed."
+            say '```'
+            say "$conflicts"
+            say '```'
+            exit 1
+          fi
+
+          git commit -qm "Merge upstream $REF"
+          git push origin "$branch"
+          say "Upstream $REF merged into \`$branch\`. Your $GITHUB_REF_NAME branch is unchanged."
+          say "Build that branch, then review: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$branch?expand=1"
