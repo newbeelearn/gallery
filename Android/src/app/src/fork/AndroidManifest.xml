@@ -4,7 +4,6 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" tools:node="remove" />
     <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" tools:node="remove" />
@@ -53,6 +52,7 @@
         <service android:name="com.google.android.gms.measurement.AppMeasurementService" tools:node="remove" />
         <service android:name="com.google.android.gms.measurement.AppMeasurementJobService" tools:node="remove" />
         <service android:name="com.google.ai.edge.gallery.GalleryFcmMessagingService" tools:node="remove" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" tools:node="remove" />
         <activity android:name="com.google.android.gms.oss.licenses.OssLicensesMenuActivity" tools:node="remove" />
         <activity android:name="com.google.android.gms.oss.licenses.OssLicensesActivity" tools:node="remove" />
         <activity

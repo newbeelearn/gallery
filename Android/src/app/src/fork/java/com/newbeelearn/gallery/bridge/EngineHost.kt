@@ -160,7 +160,9 @@ constructor(
     )
 
   fun setCatalog(models: List<Model>) {
-    _catalog.value = models
+    // Keep the object of the loaded model, so that changes to its settings reach the engine.
+    val current = loaded
+    _catalog.value = models.map { if (current != null && it.name == current.name) current else it }
   }
 
   fun newSessionId(): String = java.util.UUID.randomUUID().toString()
