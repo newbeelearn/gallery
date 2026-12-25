@@ -134,7 +134,12 @@ hidekeys() {
   sleep 1
 }
 say() { # text with %s for spaces
-  tap Message; adb shell input text "$1"; tap Send
+  tap Message; adb shell input text "$1"
+  # Sending before all of it has arrived would cut the message short.
+  local whole=${1//%s/ }
+  for _ in $(seq 10); do screen | grep -qF "text=\"$whole\"" && { tap Send; return; }; sleep 1; done
+  bad "typed text arrived: $1"
+  tap Send
 }
 # Waits for the reply to end: only then is there something to copy or try again.
 reply() {
@@ -158,15 +163,27 @@ shot 6-second-turn
 # Once in the question and at least once in a reply to the second message.
 answers=$(screen | tr '>' '\n' | grep -o 'text="[^"]*"' | sed -n '/What is my locker/,$p')
 grep -q 4719 <<< "$answers" && ok "the chat remembers" || bad "the chat remembers: $answers"
-tap "New chat"
-waitfor "What.s on your mind" 10 && ok "new chat" || bad "new chat"
+# Off by default, needs no network, and its answer can be checked.
+tap More; tap Skills
+tap "Search skill.*"; adb shell input text calculate-hash; sleep 2
+hidekeys
+tap "Toggle calculate-hash" && ok "skill switched on" || bad "skill switched on"
+shot 7-skills
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.ForkActivity > /dev/null; sleep 6
+tap Chat
+waitfor "What.s on your mind" 20 && ok "new chat after restart" || bad "new chat after restart"
 tap Tools
-say "Call%sload_skill%swith%sthe%sskill%sname%scalculate-hash,%sthen%shash%sthe%stext%scat.%s/no_think"
-shot 7-keyboard
+say "Load%sthe%scalculate-hash%sskill,%sthen%srun%sits%sscript%sindex.html%swith%stext%scat%s/no_think"
 reply 200 && ok "chat with tools" || bad "chat with tools"
 hidekeys
 shot 8-tools-reply
-screen | grep -oE 'text="(Load|Call|Fail)[^"]*"' | head
+answers=$(screen | grep -oE '(text|content-desc)="[^"]*"')
+echo "$answers" | head -40
+# SHA-1 of "cat", from the script. A model can't make this up.
+hash=$(printf cat | sha1sum | cut -c1-40)
+grep -q "Called JS script" <<< "$answers" && ok "skill script ran" || bad "skill script ran"
+grep -q "${hash:0:12}" <<< "$answers" && ok "skill gave the right answer" || bad "skill gave the right answer"
+adb logcat -d | grep -E "ForkSkillRunner|AGRunJs|RunJs|runJS|JS script" | cut -c1-400 | tail -15
 tap Chats && waitfor "Remember this" 10 && ok "history" || bad "history"
 shot 9-history
 adb shell input keyevent BACK; sleep 1
