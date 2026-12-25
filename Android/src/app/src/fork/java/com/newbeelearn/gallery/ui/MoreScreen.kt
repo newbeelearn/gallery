@@ -218,7 +218,7 @@ private fun Item(title: String, detail: String, enabled: Boolean = true, onClick
 
 @Composable
 private fun ThemeChoice(models: ModelManagerViewModel) {
-  val options = listOf(Theme.THEME_AUTO to "Phone's theme", Theme.THEME_LIGHT to "Light", Theme.THEME_DARK to "Dark")
+  val options = listOf(Theme.THEME_AUTO to "System", Theme.THEME_LIGHT to "Light", Theme.THEME_DARK to "Dark")
   val current = ThemeSettings.themeOverride.value
   Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), horizontalArrangement = Arrangement.Center) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

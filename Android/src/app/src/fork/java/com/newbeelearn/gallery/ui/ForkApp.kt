@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -104,7 +105,9 @@ fun ForkApp(
         }
       }
     ) { padding ->
-      Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()).consumeWindowInsets(padding)) {
+      // Only the bottom is used up here: each screen's own top bar makes room for the status bar.
+      val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
+      Box(Modifier.fillMaxSize().padding(bottom).consumeWindowInsets(bottom)) {
         when (tab) {
           Tab.CHAT ->
             ChatScreen(

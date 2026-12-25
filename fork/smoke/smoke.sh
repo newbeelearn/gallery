@@ -128,36 +128,47 @@ ask '{"temperature":0,"max_tokens":200,"response_format":{"type":"json_schema","
 jq -e '.choices[0].message.content | fromjson | .age == 34' "$OUT/json.json" > /dev/null && ok "JSON schema" || bad "JSON schema"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.com' $API/models)" = 403 ] && ok "web pages are kept out" || bad "web pages are kept out"
 
+# Closes the keyboard if it is open. Back would leave the app otherwise.
+hidekeys() {
+  adb shell dumpsys input_method | grep -q "mInputShown=true" && adb shell input keyevent BACK
+  sleep 1
+}
 say() { # text with %s for spaces
   tap Message; adb shell input text "$1"; tap Send
 }
 # Waits for the reply to end: only then is there something to copy or try again.
 reply() {
-  for _ in $(seq 60); do screen | grep -q 'content-desc="Try again"' && return 0; sleep 3; done
+  for _ in $(seq "${1:-60}"); do screen | grep -q 'content-desc="Try again"' && return 0; sleep 3; done
   return 1
 }
 
 echo "== Chat"
 tap Chat
-say "Say%shello%sto%sAsha.%s/no_think"
+say "Remember%sthis:%smy%slocker%snumber%sis%s4719.%s/no_think"
 reply && ok "chat reply" || bad "chat reply"
-adb shell input keyevent BACK; sleep 1
+hidekeys
 shot 5-reply
 echo "While the chat has a conversation open:"
 ask '{"temperature":0,"max_tokens":30,"messages":[{"role":"user","content":"Say hi. /no_think"}]}' | tee "$OUT/both.json"
 jq -e '.choices[0].message.content' "$OUT/both.json" > /dev/null && ok "API next to chat" || bad "API next to chat"
-say "Who%sdid%sI%sask%syou%sto%sgreet?%s/no_think"
+say "What%sis%smy%slocker%snumber?%s/no_think"
 reply
-adb shell input keyevent BACK; sleep 1
-[ "$(screen | grep -o 'Asha' | wc -l)" -ge 3 ] && ok "second turn" || bad "second turn"
+hidekeys
 shot 6-second-turn
+# Once in the question and at least once in a reply to the second message.
+answers=$(screen | tr '>' '\n' | grep -o 'text="[^"]*"' | sed -n '/What is my locker/,$p')
+grep -q 4719 <<< "$answers" && ok "the chat remembers" || bad "the chat remembers: $answers"
 tap "New chat"
+waitfor "What.s on your mind" 10 && ok "new chat" || bad "new chat"
 tap Tools
-say "Use%sthe%scalculate-hash%sskill%son%sthe%stext%scat.%s/no_think"
-reply && ok "chat with tools" || bad "chat with tools"
-adb shell input keyevent BACK; sleep 1
+say "Call%sload_skill%swith%sthe%sskill%sname%scalculate-hash,%sthen%shash%sthe%stext%scat.%s/no_think"
+shot 7-keyboard
+reply 200 && ok "chat with tools" || bad "chat with tools"
+hidekeys
 shot 8-tools-reply
-tap Chats; shot 9-history
+screen | grep -oE 'text="(Load|Call|Fail)[^"]*"' | head
+tap Chats && waitfor "Remember this" 10 && ok "history" || bad "history"
+shot 9-history
 adb shell input keyevent BACK; sleep 1
 
 echo "== Privacy"
@@ -168,11 +179,12 @@ echo "The app sent $sent packets to the network so far."
 echo "== Dark theme and Labs"
 adb shell cmd uimode night yes; sleep 3
 shot 9-dark
+adb shell am start -n $PKG/.ForkActivity > /dev/null; sleep 2
 tap More
 adb shell input swipe 500 1500 500 300; sleep 1
 adb shell input swipe 500 1500 500 300; sleep 1
 shot 10-labs
-tap "Prompt Lab" && sleep 8
+tap "Prompt Lab" && sleep 8 && ok "labs" || bad "labs"
 shot 11-prompt-lab
 tap OK
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
