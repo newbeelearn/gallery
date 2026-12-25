@@ -2,7 +2,7 @@
 // one line, so merging upstream stays easy: put new build changes here, not there.
 //
 // Fork code lives in src/fork (the "fork" product flavor). src/fork/java holds the app's own code
-// and src/fork/stubs holds do-nothing replacements for the Google libraries removed below.
+// and src/fork/kotlin holds do-nothing replacements for the Google libraries removed below.
 
 android {
   flavorDimensions 'edition'
@@ -18,7 +18,6 @@ android {
   }
   sourceSets {
     fork {
-      java.srcDirs += ['src/fork/stubs']
       // Upstream's model lists, so that the app works without fetching one.
       assets.srcDirs += ['../../../model_allowlists']
     }
@@ -26,7 +25,7 @@ android {
 }
 
 // Google libraries that send data to Google or need Google services on the phone. The app's calls
-// to them compile against src/fork/stubs.
+// to them compile against the stubs in src/fork/kotlin.
 configurations.configureEach {
   exclude group: 'com.google.firebase', module: 'firebase-analytics'
   exclude group: 'com.google.firebase', module: 'firebase-messaging'
