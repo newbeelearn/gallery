@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged over upstream's manifest: adds this fork's screens and removes Google services. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" tools:node="remove" />
+    <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" tools:node="remove" />
+    <uses-permission android:name="com.google.android.apps.aicore.service.BIND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" tools:node="remove" />
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
+
+    <!-- No backup: chats and the server's key stay on the phone. -->
+    <application
+        android:allowBackup="false"
+        android:label="@string/fork_app_name"
+        tools:replace="android:allowBackup,android:label">
+
+        <activity
+            android:name="com.newbeelearn.gallery.ForkActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Gallery"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Upstream's own app, opened only from the Labs tab. -->
+        <activity
+            android:name="com.google.ai.edge.gallery.MainActivity"
+            android:exported="false"
+            tools:replace="android:exported">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+
+        <service
+            android:name="com.newbeelearn.gallery.server.ServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Serves the downloaded AI model to apps the user chooses, until the user stops it" />
+        </service>
+
+        <!-- Firebase and Google's licenses screens. -->
+        <receiver android:name="com.google.android.gms.measurement.AppMeasurementReceiver" tools:node="remove" />
+        <service android:name="com.google.android.gms.measurement.AppMeasurementService" tools:node="remove" />
+        <service android:name="com.google.android.gms.measurement.AppMeasurementJobService" tools:node="remove" />
+        <service android:name="com.google.ai.edge.gallery.GalleryFcmMessagingService" tools:node="remove" />
+        <activity android:name="com.google.android.gms.oss.licenses.OssLicensesMenuActivity" tools:node="remove" />
+        <activity android:name="com.google.android.gms.oss.licenses.OssLicensesActivity" tools:node="remove" />
+        <activity
+            android:name="com.google.ai.edge.gallery.customtasks.xrlanguageteacher.xr.GlassesTapActivity"
+            tools:node="remove" />
+
+        <!-- The uploader that Google's on-device libraries use for usage logs. Without these entries
+             it finds no destination, so nothing can be sent. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove" />
+        <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove" />
+    </application>
+</manifest>

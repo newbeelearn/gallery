@@ -1,0 +1,69 @@
+// Everything this fork changes about the build. Upstream's build.gradle.kts applies this file on
+// one line, so merging upstream stays easy: put new build changes here, not there.
+//
+// Fork code lives in src/fork (the "fork" product flavor). src/fork/java holds the app's own code
+// and src/fork/stubs holds do-nothing replacements for the Google libraries removed below.
+
+android {
+  flavorDimensions 'edition'
+  productFlavors {
+    fork {
+      dimension 'edition'
+      applicationId 'com.newbeelearn.gallery'
+      // Do not add a versionNameSuffix: upstream picks its model list by BuildConfig.VERSION_NAME.
+      buildConfigField 'String', 'FORK_VERSION', '"0.1.0"'
+      manifestPlaceholders['appIcon'] = '@mipmap/fork_launcher'
+      manifestPlaceholders['appAuthRedirectScheme'] = 'com.newbeelearn.gallery.oauth'
+    }
+  }
+  sourceSets {
+    fork {
+      java.srcDirs += ['src/fork/stubs']
+      // Upstream's model lists, so that the app works without fetching one.
+      assets.srcDirs += ['../../../model_allowlists']
+    }
+  }
+}
+
+// Google libraries that send data to Google or need Google services on the phone. The app's calls
+// to them compile against src/fork/stubs.
+configurations.configureEach {
+  exclude group: 'com.google.firebase', module: 'firebase-analytics'
+  exclude group: 'com.google.firebase', module: 'firebase-messaging'
+  exclude group: 'com.google.mlkit'
+  exclude group: 'com.google.android.gms'
+  exclude group: 'androidx.xr.projected'
+}
+
+dependencies {
+  // Upstream's licenses theme needs AppCompat, which came with a library excluded above.
+  implementation 'androidx.appcompat:appcompat:1.7.0'
+}
+
+// Fails the build if a removed library comes back, for example through an upstream merge.
+def bannedLibraries = [
+  'com.google.firebase:firebase-analytics', 'com.google.firebase:firebase-messaging',
+  'com.google.firebase:firebase-crashlytics', 'com.google.firebase:firebase-common',
+  'com.google.firebase:firebase-installations', 'com.google.android.gms:', 'com.google.mlkit:',
+]
+afterEvaluate {
+  tasks.register('checkNoTrackers') {
+    def libraries = configurations.named('forkReleaseRuntimeClasspath').flatMap {
+      it.incoming.resolutionResult.rootComponent
+    }
+    doLast {
+      def seen = [] as Set
+      def queue = [libraries.get()]
+      while (queue) {
+        def component = queue.remove(0)
+        if (!seen.add(component.id.displayName)) continue
+        component.dependencies.each { if (it.hasProperty('selected')) queue.add(it.selected) }
+      }
+      def found = seen.findAll { name -> bannedLibraries.any { name.startsWith(it) } }
+      if (found) throw new GradleException("Removed Google libraries are back: ${found.join(', ')}")
+      println "checkNoTrackers: ${seen.size()} libraries, none of the removed ones."
+      seen.findAll { it.startsWith('com.google') }.sort().each { println "  $it" }
+    }
+  }
+  tasks.named('preForkReleaseBuild') { dependsOn 'checkNoTrackers' }
+}

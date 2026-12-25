@@ -162,3 +162,6 @@ protobuf {
     }
   }
 }
+
+// Fork: see fork.gradle.
+apply(from = "fork.gradle")
