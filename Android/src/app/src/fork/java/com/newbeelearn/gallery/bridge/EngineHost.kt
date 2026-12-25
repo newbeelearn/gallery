@@ -202,21 +202,18 @@ constructor(
         ?: throw ApiException(404, "The model `$name` is not on this phone.", code = "model_not_found")
     unloadLocked()
     _state.value = EngineState.Loading(name)
-    val error =
-      try {
-        model.runtimeHelper.loadModel(
-          context = context,
-          model = model,
-          taskId = BuiltInTaskId.LLM_CHAT,
-          supportImage = model.supportImage,
-          supportAudio = model.supportAudio,
-        )
-      } catch (e: CancellationException) {
-        _state.value = EngineState.Idle
-        throw e
-      } catch (e: Exception) {
-        e.message ?: "Unknown error"
-      }
+    var error = tryLoad(model)
+    if (
+      error != null &&
+        model.currentAccelerator == Accelerator.GPU &&
+        Accelerator.CPU in model.backendSpec.accelerators
+    ) {
+      Log.w(TAG, "The GPU can't run $name, trying the CPU: $error")
+      val before = model.configValues
+      model.configValues = before + (ConfigKeys.ACCELERATOR.label to Accelerator.CPU.label)
+      error = tryLoad(model)
+      if (error != null) model.configValues = before
+    }
     if (error != null) {
       _state.value = EngineState.Failed(name, error)
       throw ApiException(500, "Loading `$name` failed: $error", "server_error")
@@ -225,6 +222,23 @@ constructor(
     _state.value = EngineState.Ready(name)
     return model
   }
+
+  /** Returns null when the model was loaded, or what went wrong. */
+  private suspend fun tryLoad(model: Model): String? =
+    try {
+      model.runtimeHelper.loadModel(
+        context = context,
+        model = model,
+        taskId = BuiltInTaskId.LLM_CHAT,
+        supportImage = model.supportImage,
+        supportAudio = model.supportAudio,
+      )
+    } catch (e: CancellationException) {
+      _state.value = EngineState.Idle
+      throw e
+    } catch (e: Exception) {
+      e.message ?: "Unknown error"
+    }
 
   private suspend fun unloadLocked() {
     val model = loaded

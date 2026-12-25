@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.common.getModelStorageDir
+import com.google.ai.edge.gallery.data.BuiltInTaskId
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.ModelDownloadStatusType
 import com.google.ai.edge.gallery.ui.modelmanager.ModelManagerUiState
@@ -67,12 +68,23 @@ object ModelCatalog {
     }
   }
 
+  // Leaves out models that are only trained for one of upstream's demos.
+  private val CHAT_TASKS =
+    setOf(
+      BuiltInTaskId.LLM_CHAT,
+      BuiltInTaskId.LLM_TEST,
+      BuiltInTaskId.LLM_AGENT_CHAT,
+      BuiltInTaskId.LLM_ASK_IMAGE,
+      BuiltInTaskId.LLM_ASK_AUDIO,
+    )
+
   private val LIST_NAME = Regex("""\d+_\d+_\d+\.json""")
   private val TRAILING_COMMA = Regex(""",(\s*[\]}])""")
 
   /** The language models that this app can chat with, whether or not they are on the phone. */
   fun languageModels(state: ModelManagerUiState): List<Model> =
     state.tasks
+      .filter { it.id in CHAT_TASKS }
       .flatMap { it.models }
       .distinctBy { it.name }
       .filter { it.isLlm && it.isLiteRtLm && !it.isAiCore }

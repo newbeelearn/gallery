@@ -1,0 +1,164 @@
+#!/bin/bash
+# Installs the APK on a fresh emulator and uses it like a person would, with a small real model.
+# Started by the "smoke_test" option of the Build APK workflow. Usage: smoke.sh app.apk
+set -u
+APK=$1
+PKG=com.newbeelearn.gallery
+OUT=${OUT:-smoke-out}
+API=http://127.0.0.1:18080/v1
+mkdir -p "$OUT"
+failures=0
+ok() { echo "PASS  $*"; }
+bad() { echo "FAIL  $*"; failures=$((failures + 1)); }
+
+shot() {
+  adb exec-out screencap -p > "$OUT/$1.png"
+  # Small copies in the log, for reading a run without downloading it.
+  if command -v convert > /dev/null; then
+    convert "$OUT/$1.png" -resize 360x -quality 55 "$OUT/$1.jpg"
+    echo "SHOT $1 $(base64 -w0 "$OUT/$1.jpg")"
+  fi
+}
+screen() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb exec-out cat /sdcard/ui.xml 2> /dev/null
+}
+# Taps the first element whose text or description is exactly $1.
+tap() {
+  local bounds
+  for _ in 1 2 3 4 5; do
+    bounds=$(screen | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | head -1 |
+      sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+    if [[ $bounds =~ ^[0-9] ]]; then
+      read -r x1 y1 x2 y2 <<< "$bounds"
+      adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+      sleep 2
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Not on screen: $1"
+  screen | grep -oE '(text|content-desc)="[^"]+"' | head -40 | tr '\n' ' '
+  return 1
+}
+waitfor() { # text seconds
+  local end=$((SECONDS + $2))
+  while ((SECONDS < end)); do
+    screen | grep -qE "(text|content-desc)=\"[^\"]*$1" && return 0
+    sleep 3
+  done
+  return 1
+}
+
+echo "== Model"
+repo=litert-community/Qwen3-0.6B
+file=$(curl -fsSL "https://huggingface.co/api/models/$repo" | jq -r '.siblings[].rfilename' |
+  grep -E '\.litertlm$' | grep -viE 'qualcomm|mediatek|sm[0-9]|mt[0-9]|tensor|google|intel|web' | head -1)
+echo "Using $repo/$file"
+curl -fsSL -o model.litertlm "https://huggingface.co/$repo/resolve/main/$file" || bad "model download"
+ls -l model.litertlm
+cat > list.json <<JSON
+{"models":[{"name":"Smoke-Test","modelId":"$repo","modelFile":"model.litertlm","commitHash":"main",
+"description":"","sizeInBytes":$(stat -c %s model.litertlm),
+"localModelFilePathOverride":"/data/local/tmp/model.litertlm",
+"defaultConfig":{"topK":40,"topP":0.95,"temperature":0.7,"maxTokens":2048,"accelerators":"cpu"},
+"taskTypes":["llm_chat","llm_prompt_lab"]}]}
+JSON
+adb push model.litertlm /data/local/tmp/model.litertlm > /dev/null
+adb push list.json /data/local/tmp/model_allowlist_test.json > /dev/null
+adb shell chmod 644 /data/local/tmp/model.litertlm /data/local/tmp/model_allowlist_test.json
+
+echo "== Start"
+adb install -r "$APK" || bad "install"
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  adb shell settings put global $scale 0
+done
+adb logcat -c
+adb shell am start -W -n $PKG/.ForkActivity || bad "launch"
+waitfor "Smoke-Test" 40 && ok "chat screen with the model" || bad "chat screen with the model"
+shot 1-chat
+tap Models && waitfor "Smoke-Test" 10 && ok "models screen" || bad "models screen"
+shot 2-models
+tap More && waitfor "Instructions" 10 && ok "more screen" || bad "more screen"
+shot 3-more
+
+echo "== Server"
+tap Server
+tap "Start server"
+tap Allow || true
+waitfor "Running" 20 && ok "server started" || bad "server started"
+shot 4-server
+adb forward tcp:18080 tcp:8080
+curl -sS -m 10 $API/models | tee /dev/stderr | jq -e '.data[0].id == "Smoke-Test"' > /dev/null &&
+  ok "GET /models" || bad "GET /models"
+ask() { curl -sS -m 300 $API/chat/completions -H 'Content-Type: application/json' -d "$1"; echo; }
+ask '{"model":"Smoke-Test","temperature":0,"max_tokens":200,"messages":[{"role":"system","content":"You are brief. /no_think"},{"role":"user","content":"What is the capital of France? /no_think"}]}' | tee "$OUT/answer.json"
+jq -e '.choices[0].message.content | test("Paris")' "$OUT/answer.json" > /dev/null && ok "answer" || bad "answer"
+ask '{"stream":true,"temperature":0,"max_tokens":60,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Count from 1 to 5. /no_think"}]}' > "$OUT/stream.txt"
+tail -c 900 "$OUT/stream.txt"
+grep -q 'data: \[DONE\]' "$OUT/stream.txt" && [ "$(grep -c '^data:' "$OUT/stream.txt")" -gt 4 ] && ok "streaming" || bad "streaming"
+ask '{"temperature":0,"messages":[{"role":"user","content":"My name is Asha."},{"role":"assistant","content":"Hello Asha!"},{"role":"user","content":"What is my name? /no_think"}],"max_tokens":80}' | tee "$OUT/history.json"
+jq -e '.choices[0].message.content | test("Asha")' "$OUT/history.json" > /dev/null && ok "history" || bad "history"
+TOOLS='"tools":[{"type":"function","function":{"name":"get_weather","description":"Gets the current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]'
+ask "{\"temperature\":0,\"max_tokens\":300,$TOOLS,\"messages\":[{\"role\":\"user\",\"content\":\"What is the weather in Pune right now? Use the tool. /no_think\"}]}" | tee "$OUT/tool.json"
+jq -e '.choices[0] | .finish_reason == "tool_calls" and .message.tool_calls[0].function.name == "get_weather"' "$OUT/tool.json" > /dev/null && ok "tool call" || bad "tool call"
+if call=$(jq -ce '.choices[0].message | select(.tool_calls)' "$OUT/tool.json"); then
+  id=$(jq -r '.tool_calls[0].id' <<< "$call")
+  ask "{\"temperature\":0,\"max_tokens\":200,$TOOLS,\"messages\":[{\"role\":\"user\",\"content\":\"What is the weather in Pune right now? /no_think\"},$call,{\"role\":\"tool\",\"tool_call_id\":\"$id\",\"content\":\"{\\\"temperature_c\\\": 31, \\\"sky\\\": \\\"clear\\\"}\"}]}" | tee "$OUT/toolresult.json"
+  jq -e '.choices[0].message.content | test("31")' "$OUT/toolresult.json" > /dev/null && ok "tool result" || bad "tool result"
+fi
+ask '{"temperature":0,"max_tokens":200,"response_format":{"type":"json_schema","json_schema":{"name":"p","schema":{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}}},"messages":[{"role":"user","content":"Ravi is 34 years old. Extract the person. /no_think"}]}' | tee "$OUT/json.json"
+jq -e '.choices[0].message.content | fromjson | .age == 34' "$OUT/json.json" > /dev/null && ok "JSON schema" || bad "JSON schema"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.com' $API/models)" = 403 ] && ok "web pages are kept out" || bad "web pages are kept out"
+
+echo "== Chat"
+tap Chat
+tap "Explain how a heat pump works"
+waitfor "Copy" 240 && ok "chat reply" || bad "chat reply"
+shot 5-reply
+echo "While the chat has a conversation open:"
+ask '{"temperature":0,"max_tokens":30,"messages":[{"role":"user","content":"Say hi. /no_think"}]}' | tee "$OUT/both.json"
+jq -e '.choices[0].message.content' "$OUT/both.json" > /dev/null && ok "API next to chat" || bad "API next to chat"
+tap Message
+adb shell input text "Summarize%sthat%sin%sone%ssentence.%s/no_think"
+tap Send
+sleep 5
+for _ in $(seq 60); do screen | grep -q 'content-desc="Send"' && break; sleep 4; done
+sleep 2
+shot 6-second-turn
+screen | grep -q "Something went wrong\|could not\|Could not" && bad "second turn" || ok "second turn"
+tap "New chat"
+tap Tools
+shot 7-tools
+tap "Message"
+adb shell input text "What%sis%s2%2B2?%s/no_think"
+tap Send
+for _ in $(seq 60); do screen | grep -q 'content-desc="Try again"' && break; sleep 4; done
+shot 8-tools-reply
+tap Chats; shot 9-history
+adb shell input keyevent BACK; sleep 1
+
+echo "== Labs"
+tap More
+adb shell input swipe 500 1500 500 300; sleep 1
+adb shell input swipe 500 1500 500 300; sleep 1
+shot 10-labs
+tap "Prompt Lab" && sleep 8
+shot 11-prompt-lab
+adb shell dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity" | head -2
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1
+
+echo "== Health"
+adb shell pidof $PKG > /dev/null && ok "still running" || bad "still running"
+adb logcat -d > "$OUT/logcat.txt"
+if grep -qE "FATAL EXCEPTION|Fatal signal|ANR in $PKG" "$OUT/logcat.txt"; then
+  bad "crashes"
+  grep -E -A25 "FATAL EXCEPTION|Fatal signal|ANR in $PKG" "$OUT/logcat.txt" | head -90
+else
+  ok "no crashes"
+fi
+grep -E " (E|W) +(Fork|AGLlm|AGDefault)" "$OUT/logcat.txt" | head -30
+echo "Addresses the app looked up or connected to, as far as the log shows:"
+grep -oE "https?://[a-zA-Z0-9.-]+" "$OUT/logcat.txt" | sort | uniq -c | sort -rn | head
+echo "$failures failed"
+exit $((failures > 0))
